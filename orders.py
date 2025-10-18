@@ -2,29 +2,40 @@ import json
 import os
 from datetime import datetime
 from logger import logger
+from typing import Dict, Any, List
 
 
 class OrderTracker:
+    """Manages placing, tracking, and persisting orders.
+
+    This class stores all orders in a dictionary with the order ID as the key.
+    It keeps track of the current active order and persists the order data to a
+    JSON file.
+
+    Attributes:
+        orders_file (str): The path to the JSON file where orders are stored.
+        _all_orders (Dict[str, Any]): A dictionary of all orders.
+        _current_order (Optional[Dict[str, Any]]): The most recent order.
+        _order_ids_completed (List[str]): A list of completed order IDs.
+        _order_types_summary (Dict[str, int]): A summary of completed order types.
     """
-    Manages placing, tracking, and persisting orders.
-    Stores all orders in a dictionary with order_id as key.
-    Keeps track of the current active order.
-    Data is saved to and loaded from a JSON file.
-    """
-    def __init__(self, orders_file='artifacts/orders_data.json'):
+
+    def __init__(self, orders_file: str = "artifacts/orders_data.json"):
+        """Initializes the OrderTracker.
+
+        Args:
+            orders_file: The path to the file for storing orders.
+        """
         self.orders_file = orders_file
-        self._all_orders = {}       
+        self._all_orders = {}
         self._order_ids_not_completed = []
         self._current_order = None  # Private attribute for the most recent order
-        self._load_orders()         # Load orders when the manager is initialized
+        self._load_orders()  # Load orders when the manager is initialized
         self._order_ids_completed = []
         self._order_types_summary = {}
 
     def _load_orders(self):
-        """
-        Loads all orders from the JSON file into the _all_orders dictionary.
-        This is a private helper method.
-        """
+        """Loads all orders from the JSON file into the _all_orders dictionary."""
         # Ensure the directory exists
         os.makedirs(os.path.dirname(self.orders_file), exist_ok=True)
 
@@ -67,10 +78,7 @@ class OrderTracker:
             self._current_order = None
 
     def _save_orders(self):
-        """
-        Saves all orders from the _all_orders dictionary to the JSON file.
-        This is a private helper method.
-        """
+        """Saves all orders from the _all_orders dictionary to the JSON file."""
         try:
             # Ensure the directory exists before saving
             os.makedirs(os.path.dirname(self.orders_file), exist_ok=True)
@@ -82,12 +90,12 @@ class OrderTracker:
         except Exception as e:
             logger.error(f"An unexpected error occurred while saving orders: {e}")
 
-    def add_order(self, order_details: dict):
-        """
-        Adds a new order.
+    def add_order(self, order_details: Dict[str, Any]):
+        """Adds a new order to the tracker.
+
         Args:
-            order_details (dict): A dictionary containing the details of the order.
-                                  It MUST include a unique 'order_id'.
+            order_details: A dictionary containing the details of the order.
+                It must include a unique 'order_id'.
         """
         order_id = order_details.get('order_id')
         if not order_id:
@@ -114,69 +122,63 @@ class OrderTracker:
 
 
     @property
-    def current_order(self):
-        """
-        Property to get the most recently placed order.
-        """
+    def current_order(self) -> Dict[str, Any]:
+        """Returns the most recently placed order."""
         return self._current_order
 
     @property
-    def all_orders(self):
-        """
-        Property to get a copy of all orders placed so far (as a dictionary).
-        Returns a copy to prevent external modification of the internal dictionary.
-        """
+    def all_orders(self) -> Dict[str, Any]:
+        """Returns a copy of all orders placed so far."""
         return self._all_orders.copy() # Return a copy of the dictionary
 
     @property
-    def completed_order_ids(self):
-        """
-        Returns a list of completed order IDs.
-        """
+    def completed_order_ids(self) -> List[str]:
+        """Returns a list of completed order IDs."""
         return list(self._order_ids_completed)
 
     @property
-    def completed_orders(self):
-        """
-        Returns a list of completed order details (dicts).
-        """
+    def completed_orders(self) -> List[Dict[str, Any]]:
+        """Returns a list of completed order details."""
         return [self._all_orders[oid] for oid in self._order_ids_completed if oid in self._all_orders]
 
     @property
-    def non_completed_order_ids(self):
-        """
-        Returns a list of non-completed order IDs.
-        """
+    def non_completed_order_ids(self) -> List[str]:
+        """Returns a list of non-completed order IDs."""
         return [oid for oid in self._all_orders if oid not in self._order_ids_completed]
 
     @property
-    def non_completed_orders(self):
-        """
-        Returns a list of non-completed order details (dicts).
-        """
+    def non_completed_orders(self) -> List[Dict[str, Any]]:
+        """Returns a list of non-completed order details."""
         return [self._all_orders[oid] for oid in self._all_orders if oid not in self._order_ids_completed]
 
-    def get_order_by_id(self, order_id: str):
-        """
-        Retrieves an order by its order_id (efficient dictionary lookup).
+    def get_order_by_id(self, order_id: str) -> Dict[str, Any]:
+        """Retrieves an order by its ID.
+
+        Args:
+            order_id: The ID of the order to retrieve.
+
+        Returns:
+            The order details, or None if not found.
         """
         return self._all_orders.get(order_id) # Use .get() for safe access
 
-    def get_total_orders_count(self):
-        """
-        Returns the total number of orders managed.
-        """
+    def get_total_orders_count(self) -> int:
+        """Returns the total number of orders managed."""
         return len(self._all_orders)
 
-    def get_all_orders_as_list(self):
-        """
-        Returns all orders as a list of dictionaries (useful for iteration if needed).
-        """
+    def get_all_orders_as_list(self) -> List[Dict[str, Any]]:
+        """Returns all orders as a list of dictionaries."""
         return list(self._all_orders.values())
     
-    def complete_order(self, order_id: str):
-        """
-        Marks an order as completed.
+    def complete_order(self, order_id: str) -> bool:
+        """Marks an order as completed.
+
+        Args:
+            order_id: The ID of the order to mark as completed.
+
+        Returns:
+            True if the order was successfully marked as completed,
+            False otherwise.
         """
         if order_id in self._all_orders:
             if order_id not in self._order_ids_completed:

@@ -90,11 +90,15 @@ python survivor.py --show-config
 
 ### 5. Core Components
 
-- `brokers/`: Broker implementations (Fyers, Zerodha)
-- `dispatcher.py`: Data routing and queue management
-- `orders.py`: Order management utilities
-- `logger.py`: Logging configuration
-- `strategy/`: Place your trading strategies here
+-   `brokers/`: Contains the broker-specific implementations for connecting to trading platforms like Fyers and Zerodha.
+    -   `base.py`: A base class for all broker implementations.
+    -   `fyers.py`: Implementation for the Fyers API.
+    -   `zerodha.py`: Implementation for the Zerodha Kite Connect API.
+-   `strategy/`: Houses the trading strategies.
+    -   `survivor.py`: An options trading strategy that sells PE and CE options based on NIFTY index movements.
+-   `dispatcher.py`: A simple data dispatcher that routes incoming market data to a central queue for processing.
+-   `orders.py`: Provides the `OrderTracker` class for managing, tracking, and persisting orders to a JSON file.
+-   `logger.py`: Configures a centralized logger for the application, with support for timed rotating file handlers.
 
 ### Example Usage
 

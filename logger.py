@@ -3,7 +3,15 @@ import logging
 import logging.handlers
 
 
-def setup_logging():
+def setup_logging() -> logging.Logger:
+    """Sets up the logging configuration for the application.
+
+    This function creates a logger that writes to both a file and the console.
+    The file handler uses a timed rotation, creating a new log file every day.
+
+    Returns:
+        The configured logger instance.
+    """
     # Determine package root directory and log directory
     package_dir = os.path.dirname(os.path.abspath(__file__))
     log_dir = os.path.join(package_dir, "logs")

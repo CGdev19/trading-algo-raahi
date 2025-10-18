@@ -6,77 +6,29 @@ import yaml
 from logger import logger
 
 class SurvivorStrategy:
-    """
-    Survivor Options Trading Strategy
-    
-    This strategy implements a systematic approach to options trading based on price movements
-    of the NIFTY index. The core concept is to sell options (both PE and CE) when the underlying
-    index moves beyond certain thresholds, capturing premium decay while managing risk through
-    dynamic gap adjustments.
-    
-    STRATEGY OVERVIEW:
-    ==================
-    
-    1. **Dual-Side Trading**: The strategy monitors both upward and downward movements:
-       - PE (Put) Trading: Triggered when NIFTY price moves UP beyond pe_gap threshold
-       - CE (Call) Trading: Triggered when NIFTY price moves DOWN beyond ce_gap threshold
-    
-    2. **Gap-Based Execution**: 
-       - Maintains reference points (nifty_pe_last_value, nifty_ce_last_value)
-       - Executes trades when price deviates beyond configured gaps
-       - Uses multipliers to scale position sizes based on gap magnitude
-    
-    3. **Dynamic Strike Selection**:
-       - Selects option strikes based on symbol_gap from current price
-       - Adjusts strikes if option premium is below minimum threshold
-       - Ensures adequate liquidity and pricing
-    
-    4. **Reset Mechanism**:
-       - Automatically adjusts reference points when market moves favorably
-       - Prevents excessive accumulation of positions
-       - Maintains strategy responsiveness to market conditions
-    
-    TRADING LOGIC EXAMPLE:
-    =====================
-    
-    Scenario: NIFTY at 24,500, pe_gap=25, pe_symbol_gap=200
-    
-    1. Initial State: nifty_pe_last_value = 24,500
-    2. NIFTY rises to 24,530 (difference = 30)
-    3. Since 30 > pe_gap(25), trigger PE sell
-    4. Sell multiplier = 30/25 = 1 (rounded down)
-    5. Select PE strike at 24,500-200 = 24,300 PE
-    6. Update reference: nifty_pe_last_value = 24,525 (24,500 + 25*1)
-    
-    CONFIGURATION PARAMETERS:
-    ========================
-    
-    Core Parameters:
-    - symbol_initials: Option series identifier (e.g., 'NIFTY25JAN30')
-    - index_symbol: Underlying index for tracking (e.g., 'NSE:NIFTY 50')
-    
-    Gap Parameters:
-    - pe_gap/ce_gap: Price movement thresholds to trigger trades
-    - pe_symbol_gap/ce_symbol_gap: Strike distance from current price
-    - pe_reset_gap/ce_reset_gap: Favorable movement thresholds for reference reset
-    
-    Quantity & Risk:
-    - pe_quantity/ce_quantity: Base quantities for each trade
-    - min_price_to_sell: Minimum option premium threshold
-    - sell_multiplier_threshold: Maximum position scaling limit
-    
-    RISK MANAGEMENT:
-    ===============
-    
-    1. **Premium Filtering**: Only sells options above min_price_to_sell
-    2. **Position Scaling**: Limits multiplier to prevent oversized positions
-    3. **Strike Adjustment**: Dynamically adjusts strikes for adequate premium
-    4. **Reset Logic**: Prevents runaway reference point drift
+    """Implements the Survivor options trading strategy.
 
-    PS: This will only work with Zerodha broker out of the box. For Fyers, there needs to be some straight forward changes to get quotes, place orders etc.
+    This strategy sells options (both PE and CE) based on NIFTY index price
+    movements, aiming to capture premium decay while managing risk through
+    dynamic gap adjustments.
+
+    Attributes:
+        broker: An instance of a broker class for market data and order execution.
+        config (Dict[str, Any]): A dictionary of configuration parameters.
+        order_manager: An instance of the OrderTracker class.
+        symbol_initials (str): The prefix for the option symbols to be traded.
+        instruments (pd.DataFrame): A DataFrame of available instruments.
+        strike_difference (float): The difference between consecutive strike prices.
     """
-    
+
     def __init__(self, broker, config, order_manager):
+        """Initializes the SurvivorStrategy.
+
+        Args:
+            broker: An instance of a broker class.
+            config: A dictionary of strategy configuration parameters.
+            order_manager: An instance of the OrderTracker class.
+        """
         # Assign config values as instance variables with 'strat_var_' prefix
         for k, v in config.items():
             setattr(self, f'strat_var_{k}', v)
@@ -99,11 +51,20 @@ class SurvivorStrategy:
         logger.info(f"Strike difference for {self.symbol_initials} is {self.strike_difference}")
 
     def _nifty_quote(self):
+        """Retrieves the current quote for the NIFTY 50 index.
+
+        Returns:
+            A dictionary containing the quote data.
+        """
         symbol_code = "NSE:NIFTY 50"
         return self.broker.get_quote(symbol_code)
 
     def _initialize_state(self):
+        """Initializes the state of the strategy.
 
+        This method sets up the initial reference values for PE and CE trading,
+        as well as the reset flags.
+        """
         # Initialize reset flags - these track when reset conditions are triggered
         self.pe_reset_gap_flag = 0  # Set to 1 when PE trade is executed
         self.ce_reset_gap_flag = 0  # Set to 1 when CE trade is executed
@@ -133,7 +94,15 @@ class SurvivorStrategy:
         logger.info(f"Nifty PE Start Value during initialization: {self.nifty_pe_last_value}, "
                    f"Nifty CE Start Value during initialization: {self.nifty_ce_last_value}")
 
-    def _get_strike_difference(self, symbol_initials):
+    def _get_strike_difference(self, symbol_initials: str) -> float:
+        """Calculates the difference between consecutive strike prices.
+
+        Args:
+            symbol_initials: The prefix for the option symbols.
+
+        Returns:
+            The strike difference, or 0 if it cannot be calculated.
+        """
         if self.strike_difference is not None:
             return self.strike_difference
             
@@ -154,20 +123,15 @@ class SurvivorStrategy:
         self.strike_difference = abs(top2.iloc[1]['strike'] - top2.iloc[0]['strike'])
         return self.strike_difference
 
-    def on_ticks_update(self, ticks):
-        """
-        Main strategy execution method called on each tick update
-        
+    def on_ticks_update(self, ticks: dict):
+        """The main strategy execution method, called on each tick update.
+
+        This method processes incoming tick data, evaluates trading
+        opportunities for both PE and CE options, and applies reset logic.
+
         Args:
-            ticks (dict): Market data containing 'last_price' and other tick information
-            
-        This is the core method that:
-        1. Extracts current price from tick data
-        2. Evaluates PE trading opportunities
-        3. Evaluates CE trading opportunities  
-        4. Applies reset logic for reference values
-        
-        Called externally by the main trading loop when new market data arrives
+            ticks: A dictionary of market data containing the last price and
+                other tick information.
         """
         current_price = ticks['last_price']
         
@@ -178,48 +142,32 @@ class SurvivorStrategy:
         # Apply reset logic to adjust reference values
         self._reset_reference_values(current_price)
 
-    def _check_sell_multiplier_breach(self, sell_multiplier):
-        """
-        Risk management check for position scaling
-        
+    def _check_sell_multiplier_breach(self, sell_multiplier: int) -> bool:
+        """Checks if the sell multiplier exceeds the configured threshold.
+
+        This method serves as a risk management check to prevent excessive
+        position sizing during large price movements.
+
         Args:
-            sell_multiplier (int): The calculated multiplier for position sizing
-            
+            sell_multiplier: The calculated multiplier for position sizing.
+
         Returns:
-            bool: True if multiplier exceeds threshold, False otherwise
-            
-        This prevents excessive position sizes when large price movements occur.
-        For example, if threshold is 3 and price moves 100 points with gap=25,
-        multiplier would be 4, which exceeds threshold and blocks the trade.
+            True if the multiplier exceeds the threshold, False otherwise.
         """
         if sell_multiplier > self.strat_var_sell_multiplier_threshold:
             logger.warning(f"Sell multiplier {sell_multiplier} breached the threshold {self.strat_var_sell_multiplier_threshold}")
             return True
         return False
 
-    def _handle_pe_trade(self, current_price):
-        """
-        Handle PE (Put) option trading logic
-        
+    def _handle_pe_trade(self, current_price: float):
+        """Handles the trading logic for PE (Put) options.
+
+        This method is triggered when the NIFTY price moves up beyond the
+        configured `pe_gap` threshold. It sells PE options to benefit from the
+        upward price movement and updates the reference value after execution.
+
         Args:
-            current_price (float): Current NIFTY index price
-            
-        PE Trading Logic:
-        - Triggered when current_price > nifty_pe_last_value + pe_gap
-        - Sells PE options (benefits from upward price movement)
-        - Updates reference value after execution
-        
-        Process:
-        1. Check if upward movement exceeds gap threshold
-        2. Calculate sell multiplier based on gap magnitude
-        3. Validate multiplier doesn't breach risk limits
-        4. Find appropriate PE strike with adequate premium
-        5. Execute trade and update reference value
-        
-        Example:
-        - Reference: 24,500, Gap: 25, Current: 24,560
-        - Difference: 60, Multiplier: 60/25 = 2
-        - Sell 2x PE quantity, Update reference to 24,550
+            current_price: The current price of the NIFTY index.
         """
         # No action needed if price hasn't moved up sufficiently
         if current_price <= self.nifty_pe_last_value:
@@ -271,29 +219,15 @@ class SurvivorStrategy:
                 self.pe_reset_gap_flag = 1
                 break
 
-    def _handle_ce_trade(self, current_price):
-        """
-        Handle CE (Call) option trading logic
-        
+    def _handle_ce_trade(self, current_price: float):
+        """Handles the trading logic for CE (Call) options.
+
+        This method is triggered when the NIFTY price moves down beyond the
+        configured `ce_gap` threshold. It sells CE options to benefit from the
+        downward price movement and updates the reference value after execution.
+
         Args:
-            current_price (float): Current NIFTY index price
-            
-        CE Trading Logic:
-        - Triggered when current_price < nifty_ce_last_value - ce_gap
-        - Sells CE options (benefits from downward price movement)
-        - Updates reference value after execution
-        
-        Process:
-        1. Check if downward movement exceeds gap threshold
-        2. Calculate sell multiplier based on gap magnitude
-        3. Validate multiplier doesn't breach risk limits
-        4. Find appropriate CE strike with adequate premium
-        5. Execute trade and update reference value
-        
-        Example:
-        - Reference: 24,500, Gap: 25, Current: 24,440
-        - Difference: 60, Multiplier: 60/25 = 2
-        - Sell 2x CE quantity, Update reference to 24,450
+            current_price: The current price of the NIFTY index.
         """
         # No action needed if price hasn't moved down sufficiently
         if current_price >= self.nifty_ce_last_value:
@@ -346,29 +280,15 @@ class SurvivorStrategy:
                 self.ce_reset_gap_flag = 1
                 break
 
-    def _reset_reference_values(self, current_price):
-        """
-        Reset reference values when market moves favorably
-        
+    def _reset_reference_values(self, current_price: float):
+        """Resets the reference values when the market moves favorably.
+
+        This method adjusts the PE and CE reference values to prevent them from
+        drifting too far from the current market price, maintaining the
+        strategy's responsiveness.
+
         Args:
-            current_price (float): Current NIFTY index price
-            
-        Reset Logic:
-        - PE Reset: When price drops significantly below PE reference AND reset flag is set
-        - CE Reset: When price rises significantly above CE reference AND reset flag is set
-        
-        Purpose:
-        1. Prevents reference values from drifting too far from market
-        2. Maintains strategy responsiveness to changing market conditions
-        3. Reduces risk of excessive position accumulation
-        
-        Reset Conditions:
-        - PE: (pe_last_value - current_price) > pe_reset_gap AND pe_reset_gap_flag = 1
-        - CE: (current_price - ce_last_value) > ce_reset_gap AND ce_reset_gap_flag = 1
-        
-        Example PE Reset:
-        - PE Reference: 24,550, Current: 24,480, Reset Gap: 50
-        - Difference: 70 > 50, so reset PE reference to 24,530 (24,480 + 50)
+            current_price: The current price of the NIFTY index.
         """
         # PE Reset Logic: Reset when price drops significantly below PE reference
         if (self.nifty_pe_last_value - current_price) > self.strat_var_pe_reset_gap and self.pe_reset_gap_flag:
@@ -382,34 +302,21 @@ class SurvivorStrategy:
             # Reset CE reference to current price minus reset gap
             self.nifty_ce_last_value = current_price - self.strat_var_ce_reset_gap
 
-    def _find_nifty_symbol_from_gap(self, option_type, ltp, gap):
-        """
-        Find the most suitable option instrument based on strike distance from current price
-        
+    def _find_nifty_symbol_from_gap(
+        self, option_type: str, ltp: float, gap: int
+    ) -> dict:
+        """Finds the most suitable option instrument based on strike distance.
+
+        This method selects an option strike based on a specified gap from the
+        current last traded price (LTP) of the underlying index.
+
         Args:
-            option_type (str): 'PE' or 'CE' - type of option to find
-            ltp (float): Last traded price of the underlying (current NIFTY price)
-            gap (int): Distance from current price to target strike
-            
+            option_type: The type of option to find ("PE" or "CE").
+            ltp: The last traded price of the underlying index.
+            gap: The distance from the LTP to the target strike.
+
         Returns:
-            dict: Instrument details including tradingsymbol, strike, etc., or None if not found
-            
-        Strike Selection Logic:
-        1. For PE: target_strike = ltp - gap (out-of-the-money puts)
-        2. For CE: target_strike = ltp + gap (out-of-the-money calls)
-        3. Find closest available strike within half strike difference tolerance
-        4. Return the best match
-        
-        Example:
-        - LTP: 24,500, Gap: 200, Option Type: PE
-        - Target Strike: 24,300
-        - Find closest available strike to 24,300 (e.g., 24,300 or 24,250)
-        
-        Filtering Criteria:
-        - Must match symbol_initials (correct expiry series)
-        - Must be the correct option type (PE/CE)
-        - Must be in NFO-OPT segment
-        - Must be within acceptable strike range
+            A dictionary of instrument details, or None if not found.
         """
         # Convert gap to symbol_gap based on option type
         if option_type == "PE":
@@ -446,23 +353,23 @@ class SurvivorStrategy:
         best = df.sort_values('target_strike_diff').iloc[0]
         return best.to_dict()
 
-    def _find_price_eligible_symbol(self, option_type):
-        """
-        Find an option symbol that meets premium requirements
-        
+    def _find_price_eligible_symbol(self, option_type: str) -> dict:
+        """Finds an option symbol that meets the minimum premium requirement.
+
+        This method iteratively searches for an option that satisfies the gap
+        criteria and has a premium above the configured minimum threshold.
+
+        Note:
+            This method appears to have some issues and may not be actively
+            used in the current implementation. The main trading methods use
+            inline logic instead.
+
         Args:
-            option_type (str): 'PE' or 'CE'
-            
+            option_type: The type of option to find ("PE" or "CE").
+
         Returns:
-            dict: Instrument details for eligible option, or None if none found
-            
-        This method iteratively searches for options that:
-        1. Meet the gap criteria
-        2. Have premium above minimum threshold
-        3. Are liquid and tradeable
-        
-        Note: This method appears to have some issues and may not be actively used
-        in the current implementation. The main trading methods use inline logic instead.
+            A dictionary of instrument details for the eligible option, or
+            None if not found.
         """
         # Get initial gap based on option type
         temp_gap = self.strat_var_pe_symbol_gap if option_type == "PE" else self.strat_var_ce_symbol_gap
@@ -489,27 +396,15 @@ class SurvivorStrategy:
             else:
                 return instrument
 
-    def _place_order(self, symbol, quantity):
-        """
-        Execute order placement through the broker
-        
+    def _place_order(self, symbol: str, quantity: int):
+        """Executes an order through the broker.
+
+        This method places a market order with the specified symbol and
+        quantity, and tracks the order using the order manager.
+
         Args:
-            symbol (str): Trading symbol for the option
-            quantity (int): Number of lots/shares to trade
-            
-        Process:
-        1. Place market order through broker interface
-        2. Log order details
-        3. Track order in order management system
-        4. Handle order failures gracefully
-        
-        Order Parameters:
-        - Transaction Type: From configuration (typically SELL)
-        - Order Type: From configuration (typically MARKET)
-        - Exchange: From configuration (typically NFO)
-        - Product: From configuration (NRML/MIS)
-        - Variety: Always REGULAR
-        - Tag: "Survivor" for identification
+            symbol: The trading symbol for the option.
+            quantity: The number of lots/shares to trade.
         """
         # Place order through broker interface
         order_id = self.broker.place_order(
@@ -546,10 +441,11 @@ class SurvivorStrategy:
         self.order_manager.add_order(order_details)
         
 
-    def _log_stable_market(self, current_val):
-        """
-        Log current market state when no trading action is taken
+    def _log_stable_market(self, current_val: float):
+        """Logs the current market state when no trading action is taken.
 
+        Args:
+            current_val: The current value of the NIFTY index.
         """
         logger.info(
             f"{self.strat_var_symbol_initials} Nifty under control. "
@@ -560,53 +456,6 @@ class SurvivorStrategy:
             f"PE Gap = {self.strat_var_pe_gap}"
         )
 
-
-# Below Logic is for
-# 1. command line arguments and 
-# 2. run the strategy in a loop
-
-# =============================================================================
-# MAIN SCRIPT EXECUTION
-# =============================================================================
-# 
-# This section provides a complete command-line interface for running the
-# Survivor Strategy with flexible configuration options.
-#
-# FEATURES:
-# =========
-# 1. **Configuration Management**: 
-#    - Loads defaults from YAML file
-#    - Supports command-line overrides
-#    - Validates all parameters
-#
-# 2. **Argument Parsing**:
-#    - Comprehensive help and examples
-#    - Type validation and choices
-#    - Hierarchical configuration (CLI > YAML > defaults)
-#
-# 3. **Trading Loop**:
-#    - Real-time websocket data processing
-#    - Strategy execution on each tick
-#    - Error handling and recovery
-#    - Order tracking and management
-#
-# USAGE EXAMPLES:
-# ==============
-# 
-# # Basic usage with defaults
-# python system/main.py
-# 
-# # Override specific parameters
-# python system/main.py --symbol-initials NIFTY25807 --pe-gap 25 --ce-gap 25
-# 
-# # Full customization
-# python system/main.py \
-#     --symbol-initials NIFTY25807 \
-#     --pe-symbol-gap 250 --ce-symbol-gap 250 \
-#     --pe-gap 25 --ce-gap 25 \
-#     --pe-quantity 75 --ce-quantity 75
-#
-# =============================================================================
 
 if __name__ == "__main__":
     import time
@@ -636,8 +485,12 @@ if __name__ == "__main__":
     with open(config_file, 'r') as f:
         config = yaml.safe_load(f)['default']
 
-    def create_argument_parser():
-        """Create and configure argument parser with detailed help"""
+    def create_argument_parser() -> argparse.ArgumentParser:
+        """Creates and configures the argument parser for the strategy.
+
+        Returns:
+            The configured argument parser.
+        """
         parser = argparse.ArgumentParser(
             description="Survivor",
             formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -803,13 +656,11 @@ PARAMETER GROUPS:
         
         return parser
 
-    def show_config(config):
-        """
-        Display current configuration in organized format
-        
+    def show_config(config: dict):
+        """Displays the current strategy configuration in a formatted way.
+
         Args:
-            config (dict): Configuration dictionary to display
-            
+            config: The configuration dictionary to display.
         """
         print("\n" + "="*80)
         print("SURVIVOR STRATEGY CONFIGURATION")
@@ -923,10 +774,18 @@ PARAMETER GROUPS:
     # ==========================================================================
     
     # Validate that user has updated default configuration values
-    def validate_configuration(config):
-        """
-        Validate that user has updated at least some default configuration values
-        Returns True if config is valid, False otherwise
+    def validate_configuration(config: dict) -> bool:
+        """Validates the strategy configuration.
+
+        This function checks if the user has updated the default configuration
+        values and prompts for confirmation if some values are still at their
+        defaults.
+
+        Args:
+            config: The configuration dictionary.
+
+        Returns:
+            True if the configuration is valid, False otherwise.
         """
         # Define default values that indicate user hasn't updated config
         default_values = {
@@ -1082,11 +941,13 @@ PARAMETER GROUPS:
     # Define websocket event handlers for real-time data processing
     
     def on_ticks(ws, ticks):
+        """Callback for handling incoming ticks from the WebSocket."""
         logger.debug("Received ticks: {}".format(ticks))
         # Send tick data to strategy processing queue
         dispatcher.dispatch(ticks)
 
     def on_connect(ws, response):
+        """Callback for when the WebSocket connection is established."""
         logger.info("Websocket connected successfully: {}".format(response))
         
         # Subscribe to the underlying index instrument
@@ -1097,6 +958,7 @@ PARAMETER GROUPS:
         ws.set_mode(ws.MODE_FULL, [instrument_token])
 
     def on_order_update(ws, data):
+        """Callback for handling order updates from the WebSocket."""
         logger.info("Order update received: {}".format(data))
         
 

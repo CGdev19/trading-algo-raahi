@@ -1,36 +1,40 @@
+from queue import Queue
 from logger import logger
 
+
 class DataDispatcher:
-    """
-    Routes incoming market data to a single main worker queue.
+    """Routes incoming market data to a single main worker queue.
+
+    This class is responsible for receiving market data and putting it into a
+    registered queue for processing by other parts of the application.
+
+    Attributes:
+        _main_queue (Optional[Queue]): The main queue for all data dispatches.
     """
 
     def __init__(self):
-        """
-        Initializes the DataDispatcher.
-        It expects a single main queue to be registered.
-        """
+        """Initializes the DataDispatcher."""
         self._main_queue = None  # The single queue for all dispatches
-        logger.debug(f"DataDispatcher initialized, awaiting main queue registration.")
+        logger.debug("DataDispatcher initialized, awaiting main queue registration.")
 
-    def register_main_queue(self, q):
-        """
-        Registers the single main queue where all data will be dispatched.
+    def register_main_queue(self, q: Queue):
+        """Registers the main queue where all data will be dispatched.
 
         Args:
-            q (multiprocessing.Queue or queue.Queue): The main queue object.
+            q: The main queue object, which can be `queue.Queue` or
+                `multiprocessing.Queue`.
         """
         if self._main_queue is not None:
             logger.warning("Main queue is already registered. Overwriting.")
         self._main_queue = q
-        logger.info(f"Main queue registered for DataDispatcher.")
+        logger.info("Main queue registered for DataDispatcher.")
 
-    def dispatch(self, data):
-        """
-        Dispatch a data item to the main queue.
+    def dispatch(self, data: dict):
+        """Dispatches a data item to the main queue.
 
         Args:
-            data (dict): The data item (e.g., market data bar) to be dispatched.
+            data: The data item (e.g., a market data dictionary) to be
+                dispatched.
         """
         if self._main_queue is None:
             logger.error("Attempted to dispatch data, but no main queue has been registered.")

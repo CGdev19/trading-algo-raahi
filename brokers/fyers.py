@@ -30,9 +30,18 @@ load_dotenv()
 # Rate limiting configuration for Fyers API
 # Per Second: 10, Per Minute: 200, Per Day: 100000
 def fyers_rate_limit(func):
-    """
-    Comprehensive rate limiting decorator for Fyers API calls.
-    Enforces: 10 calls/second, 200 calls/minute, 100000 calls/day
+    """A decorator to apply rate limiting to Fyers API calls.
+
+    This decorator enforces the following rate limits:
+    - 10 calls per second
+    - 200 calls per minute
+    - 100,000 calls per day
+
+    Args:
+        func (Callable): The function to be rate-limited.
+
+    Returns:
+        Callable: The wrapped function with rate limiting applied.
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
@@ -49,31 +58,48 @@ def fyers_rate_limit(func):
     return wrapper
 
 def getEncodedString(string):
+    """Encodes a string to a base64 ASCII string.
+
+    Args:
+        string (str): The string to encode.
+
+    Returns:
+        str: The base64 encoded string.
+    """
     return base64.b64encode(str(string).encode("ascii")).decode("ascii")
 
 
 class FyersBroker(BrokerBase):
-    """
-    A unified broker class for Fyers that provides:
+    """A unified broker class for Fyers.
 
-    1. REST-based methods to retrieve historical data and quotes.
-    2. A WebSocket connection for live data streaming, using the provided callbacks.
+    This class provides both REST-based methods for historical data and quotes,
+    and a WebSocket connection for live data streaming.
 
-    Parameters for the WebSocket connection (symbols, data_type, log_path, litemode,
-    write_to_file, reconnect, data_handler) are accepted in the constructor.
-
-    This class keeps the two approaches distinct while consolidating them into a single class.
+    Attributes:
+        access_token (Optional[str]): The access token for the authenticated session.
+        auth_response_data (Optional[Dict[str, Any]]): The full response from the
+            authentication endpoint.
+        fyers_model (fyersModel.FyersModel): An instance of the Fyers API model.
+        symbols (List[str]): A list of symbols for WebSocket subscription.
+        data_type (str): The type of data to subscribe to via WebSocket.
+        log_path (str): The path for WebSocket logs.
+        litemode (bool): Whether to use litemode for WebSocket.
+        write_to_file (bool): Whether to write WebSocket data to a file.
+        reconnect (bool): Whether to automatically reconnect the WebSocket.
+        data_handler (Optional[Callable]): A callback function to handle
+            incoming WebSocket messages.
+        ws (Optional[data_ws.FyersDataSocket]): The WebSocket instance.
     """
 
     def __init__(
         self,
-        symbols=None,
-        data_type="SymbolUpdate",
-        log_path="",
-        litemode=False,
-        write_to_file=False,
-        reconnect=True,
-        data_handler=None,
+        symbols: Optional[List[str]] = None,
+        data_type: str = "SymbolUpdate",
+        log_path: str = "",
+        litemode: bool = False,
+        write_to_file: bool = False,
+        reconnect: bool = True,
+        data_handler: Optional[Any] = None,
     ):
         # Authenticate and initialize REST model
         logger.info("Initializing FyersBroker...")
@@ -113,10 +139,15 @@ class FyersBroker(BrokerBase):
         # === End Benchmark Tracking Changes ===
     
     def authenticate(self) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
-        """
-        Authenticate with FYERS API using TOTP and return access token with user details.
+        """Authenticates with the Fyers API using a TOTP-based flow.
+
+        This method performs a multi-step authentication process to obtain an
+        access token from the Fyers API.
+
         Returns:
-            Tuple of (access_token, response_data).
+            Tuple[Optional[str], Optional[Dict[str, Any]]]: A tuple containing
+                the access token and the full authentication response data.
+                Returns (None, response_data) on failure.
         """
         response_data = {
             'status': 'error',
@@ -219,7 +250,12 @@ class FyersBroker(BrokerBase):
 
     # === Begin Benchmark Aggregation Method ===
     def _aggregate_second(self):
-        """Accumulate per-second data and update cumulative counters."""
+        """Aggregates per-second message counts for benchmarking.
+
+        This method runs in a background thread, accumulating message counts
+        per ticker every second and updating cumulative counters for minute-level
+        reporting.
+        """
         while True:
             time.sleep(1)  # Wait for one second interval
             with self.benchmark_lock:
@@ -241,7 +277,12 @@ class FyersBroker(BrokerBase):
 
     # === Begin Benchmark Reporting Method ===
     def _benchmark_minute(self):
-        """Every minute, compute and print the average distinct tickers per second and average messages per ticker per second."""
+        """Reports benchmark statistics every minute.
+
+        This method runs in a background thread, calculating and printing
+        average distinct tickers per second and average messages per second
+        over a one-minute window.
+        """
         while True:
             time.sleep(60)  # One-minute interval
             with self.benchmark_lock:
@@ -275,7 +316,11 @@ class FyersBroker(BrokerBase):
     # === End Benchmark Reporting Method ===
 
     def _init_context(self):
-        """Initialize context for tracking API calls."""
+        """Initializes the context for tracking API calls.
+
+        This method loads the API call context from "FyersModel.json" if it
+        exists and is for the current date. Otherwise, it creates a new context.
+        """
         if os.path.exists("FyersModel.json"):
             with open("FyersModel.json", "r") as f:
                 self.context = json.load(f)
@@ -285,34 +330,54 @@ class FyersBroker(BrokerBase):
             self._create_context()
 
     def _create_context(self):
+        """Creates a new context for tracking API calls."""
         self.context = {"TOTAL_API_CALLS": 0, "DATE": str(datetime.now().date())}
         with open("FyersModel.json", "w") as f:
             json.dump(self.context, f)
 
     def update_context(self):
+        """Updates the API call context.
+
+        This method increments the total API call count and updates the date
+        in the context file.
+        """
         self.context["TOTAL_API_CALLS"] += 1
         self.context["DATE"] = str(datetime.now().date())
         with open("FyersModel.json", "w") as f:
             json.dump(self.context, f)
 
-    def get_access_token(self):
+    def get_access_token(self) -> Optional[str]:
+        """Returns the access token.
+
+        Returns:
+            Optional[str]: The access token if authenticated, None otherwise.
+        """
         return self.access_token
 
     # REST-based data retrieval methods
     @fyers_rate_limit
-    def get_history(self, symbol: str, resolution: str, start_date: str, end_date: str, oi_flag: bool = False):
-        """
-        Retrieve historical data via REST, handling API limitations by breaking requests into
-        smaller chunks based on resolution.
+    def get_history(
+        self,
+        symbol: str,
+        resolution: str,
+        start_date: str,
+        end_date: str,
+        oi_flag: bool = False,
+    ) -> Dict[str, Any]:
+        """Retrieves historical data from the Fyers API.
+
+        This method handles API limitations by breaking requests into smaller
+        chunks based on the resolution.
 
         Args:
-            symbol (str): Trading symbol (e.g., "SBIN" or "NSE:SBIN-EQ")
-            resolution (str): Timeframe resolution (e.g., "1", "5", "D", "1D", "5S")
-            start_date (str): Start date in format YYYY-MM-DD
-            end_date (str): End date in format YYYY-MM-DD
+            symbol: The trading symbol (e.g., "SBIN" or "NSE:SBIN-EQ").
+            resolution: The timeframe resolution (e.g., "1", "5", "D").
+            start_date: The start date in "YYYY-MM-DD" format.
+            end_date: The end date in "YYYY-MM-DD" format.
+            oi_flag: A flag to indicate if OI data is required.
 
         Returns:
-            dict: Combined historical data response with all candles
+            Dict[str, Any]: A dictionary containing the combined historical data response.
         """
         # Format symbol if needed
         formatted_symbol = (
@@ -386,9 +451,15 @@ class FyersBroker(BrokerBase):
         return {"s": "ok", "candles": all_candles}
     
     @fyers_rate_limit
-    def get_option_chain(self, data: dict, strikecount: int = 5):
-        """
-        Retrieve option chain via REST.
+    def get_option_chain(self, data: dict, strikecount: int = 5) -> Dict[str, Any]:
+        """Retrieves the option chain for a given symbol.
+
+        Args:
+            data: A dictionary containing the symbol and other parameters.
+            strikecount: The number of strikes to retrieve.
+
+        Returns:
+            A dictionary containing the option chain data.
         """
         data["strikecount"] = strikecount
         result = self.fyers_model.optionchain(data)
@@ -397,30 +468,29 @@ class FyersBroker(BrokerBase):
     
 
     @fyers_rate_limit
-    def get_quotes(self, data: dict):
-        """
-        Retrieve current quotes via REST.
+    def get_quotes(self, data: dict) -> Dict[str, Any]:
+        """Retrieves current quotes for the given symbols.
 
         Args:
-            data (dict): Parameters for quote data.
+            data: A dictionary containing the symbols for which to fetch quotes.
 
         Returns:
-            dict: Quotes data response.
+            A dictionary containing the quotes data.
         """
         result = self.fyers_model.quotes(data)
         self.update_context()
         return result
 
     @fyers_rate_limit
-    def get_margin(self, symbols: list, use_curl=True):
-        """
-        Get margin details for the provided symbols.
+    def get_margin(self, symbols: list, use_curl=True) -> Dict[str, Any]:
+        """Retrieves margin details for the provided symbols.
 
         Args:
-            symbols (list): List of symbol strings.
+            symbols: A list of symbol strings.
+            use_curl: If True, uses curl to make the API request.
 
         Returns:
-            dict: Margin information.
+            A dictionary containing the margin information for each symbol.
         """
         url = "https://api-t1.fyers.in/api/v3/multiorder/margin"
         headers = {
@@ -494,15 +564,18 @@ class FyersBroker(BrokerBase):
 
 
     @fyers_rate_limit
-    def get_span_margin(self, order_data, use_curl=False):
-        """
-        Calculate span and exposure margin required for the given stock symbols using Fyers API.
+    def get_span_margin(
+        self, order_data: List[Dict[str, Any]], use_curl: bool = False
+    ) -> Dict[str, Any]:
+        """Calculates span and exposure margin for a list of orders.
 
         Args:
-            order_data (list): List of dicts, each with keys: symbol, qty, side, type, productType, limitPrice, stopLoss
-            use_curl (bool): If True, use curl subprocess; else use requests (default).
+            order_data: A list of order dictionaries, each containing details
+                like symbol, quantity, side, etc.
+            use_curl: If True, uses curl to make the API request.
+
         Returns:
-            dict: API response with margin details or error.
+            A dictionary containing the margin details from the API response.
         """
         url = "https://api.fyers.in/api/v2/span_margin"
         headers = {
@@ -529,15 +602,17 @@ class FyersBroker(BrokerBase):
             return {"error": str(e)}
 
     @fyers_rate_limit
-    def get_multiorder_margin(self, order_data, use_curl=False):
-        """
-        Calculate margin required for a list of order bodies using Fyers Multiorder Margin API.
+    def get_multiorder_margin(
+        self, order_data: List[Dict[str, Any]], use_curl: bool = False
+    ) -> Dict[str, Any]:
+        """Calculates margin for a list of orders using the multi-order margin API.
 
         Args:
-            order_data (list): List of dicts, each with keys: symbol, qty, side, type, productType, limitPrice, stopLoss, stopPrice, takeProfit
-            use_curl (bool): If True, use curl subprocess; else use requests (default).
+            order_data: A list of order dictionaries.
+            use_curl: If True, uses curl to make the API request.
+
         Returns:
-            dict: API response with margin details or error.
+            A dictionary containing the margin details from the API response.
         """
         url = "https://api-t1.fyers.in/api/v3/multiorder/margin"
         headers = {
@@ -564,11 +639,14 @@ class FyersBroker(BrokerBase):
             return {"error": str(e)}
 
     # WebSocket-based live data methods
-    def connect_websocket(self):
-        """
-        Establish a WebSocket connection for live data streaming.
+    def connect_websocket(self) -> data_ws.FyersDataSocket:
+        """Establishes a WebSocket connection for live data streaming.
 
-        Uses the provided parameters (symbols, data_type, log_path, etc.) and callbacks.
+        This method uses the parameters provided in the constructor to configure
+        and connect the WebSocket.
+
+        Returns:
+            The WebSocket instance.
         """
         self.ws = data_ws.FyersDataSocket(
             access_token=self.access_token,
@@ -583,9 +661,11 @@ class FyersBroker(BrokerBase):
         self.ws.connect()
         return self.ws
 
-    def _on_ws_message(self, message):
-        """
-        Internal callback for handling WebSocket messages.
+    def _on_ws_message(self, message: Dict[str, Any]):
+        """Internal callback for handling WebSocket messages.
+
+        Args:
+            message: The message received from the WebSocket.
         """
         # Process the message; if a data handler is provided, pass the data.
         print(message)
@@ -601,16 +681,16 @@ class FyersBroker(BrokerBase):
                 # print(message)
                 pass
 
-    def _on_ws_close(self, message):
-        """
-        Internal callback for handling WebSocket closure.
+    def _on_ws_close(self, message: str):
+        """Internal callback for handling WebSocket closure.
+
+        Args:
+            message: The closure message.
         """
         print("WebSocket connection closed:", message)
 
     def _on_ws_open(self):
-        """
-        Internal callback for handling WebSocket connection open event.
-        """
+        """Internal callback for handling the WebSocket connection open event."""
         print("WebSocket connection opened. Subscribing to symbols.")
         self.ws.subscribe(symbols=self.symbols, data_type=self.data_type)
         self.ws.keep_running()
